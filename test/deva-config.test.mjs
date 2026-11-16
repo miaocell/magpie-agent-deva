@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  autoHostName,
   findGatewayProvider,
   restore,
   sameUrl,
@@ -44,6 +45,37 @@ const sample = () => ({
 
 const picked = (...ids) => ids.map((id) => ({ id, name: id }))
 
+test("a host-named provider is renamed magpie, and the host name comes back on disconnect", () => {
+  // Deva names a custom provider after its host, so a provider the user added
+  // themselves reads 127.0.0.1:3425 — the same row every other agent fills with
+  // its own name.
+  const config = sample()
+  findGatewayProvider(config, GATEWAY).name = "127.0.0.1:3425"
+
+  const first = syncSelection(config, { models: picked("group/fast"), gatewayUrl: GATEWAY })
+  assert.equal(findGatewayProvider(first.config, GATEWAY).name, "magpie")
+  assert.equal(first.state.prevName, "127.0.0.1:3425")
+  assert.equal(restore(first.config, first.state).models.providers[1].name, "127.0.0.1:3425")
+})
+
+test("a name the user typed is left alone", () => {
+  const config = sample()
+  findGatewayProvider(config, GATEWAY).name = "我的网关"
+
+  const { config: next, state } = syncSelection(config, { models: picked("group/fast"), gatewayUrl: GATEWAY })
+  assert.equal(findGatewayProvider(next, GATEWAY).name, "我的网关")
+  assert.equal(state.prevName, undefined)
+})
+
+test("autoHostName only matches the host Deva would have written", () => {
+  assert.equal(autoHostName(GATEWAY, "127.0.0.1:3425"), true)
+  assert.equal(autoHostName(GATEWAY, " 127.0.0.1:3425 "), true)
+  assert.equal(autoHostName(GATEWAY, ""), true)
+  assert.equal(autoHostName(GATEWAY, "我的网关"), false)
+  assert.equal(autoHostName(GATEWAY, "127.0.0.1:9999"), false)
+  assert.equal(autoHostName("not a url", "127.0.0.1:3425"), false)
+})
+
 test("sameUrl ignores a trailing slash and case", () => {
   assert.equal(sameUrl("HTTP://127.0.0.1:3425/v1/", "http://127.0.0.1:3425/v1"), true)
   assert.equal(sameUrl("", ""), false)
@@ -77,7 +109,7 @@ test("the model in use is left alone while it is still in the list", () => {
   assert.equal(next.models.activeModelId, "custom-1:auto/deepseek-v4.1-flash")
 })
 
-test("a provider is created when none points at the gateway", () => {
+test("a newly created provider does not take over the model already in use", () => {
   const config = sample()
   const { config: next, state } = syncSelection(config, {
     models: picked("group/fast"),
@@ -91,8 +123,20 @@ test("a provider is created when none points at the gateway", () => {
   assert.equal(created.enabled, true)
   assert.deepEqual(created.models, [{ id: "group/fast", name: "group/fast", enabled: true }])
   assert.equal(state.created, true)
-  // Nothing usable was in that provider before, so the model in use follows it.
-  assert.equal(next.models.activeModelId, "magpie:group/fast")
+  // The user was on another provider's model. Switching it here would undo their
+  // pick on every tick while Deva runs, so it stays until they choose in Deva.
+  assert.equal(next.models.activeModelId, "custom-1:auto/deepseek-v4.1-flash")
+})
+
+test("a model chosen in Deva from another provider survives the tick", () => {
+  const config = sample()
+  const first = syncSelection(config, { models: picked("group/fast"), gatewayUrl: GATEWAY })
+  // Deva is running and the user picks an Anthropic model in its own list.
+  first.config.models.activeModelId = "anthropic:claude-sonnet"
+
+  const second = syncSelection(first.config, { models: picked("group/fast"), gatewayUrl: GATEWAY }, first.state)
+  assert.equal(second.config.models.activeModelId, "anthropic:claude-sonnet")
+  assert.equal(second.changed, false)
 })
 
 test("unticking takes the models magpie added back out, the user's own stay", () => {

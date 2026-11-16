@@ -53,6 +53,7 @@ test("every file only uses names it declares, imports or gets from a global", ()
       "String", "Number", "Boolean", "Object", "Array", "JSON", "Math", "Promise",
       "Buffer", "Error", "Set", "Map", "Symbol", "RegExp", "Date", "parseInt",
       "parseFloat", "isNaN", "decodeURIComponent", "encodeURIComponent", "structuredClone",
+      "URL", "URLSearchParams", "TextEncoder", "TextDecoder",
       "setTimeout", "setInterval", "clearInterval", "clearTimeout", "console", "require",
     ])
     const declaredFns = new Set(

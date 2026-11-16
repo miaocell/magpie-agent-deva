@@ -50,12 +50,21 @@ function start(input) {
 
   log("info", "deva: adapter started")
 
-  // safeStorage key, read at most once on success.
+  // safeStorage key, re-read on a later tick when a read came back empty. Caching
+  // a failure outright made a plugin that started before Deva's first run (no
+  // Local State yet, so no key) never write the gateway key for that whole
+  // session. Retried with a cooldown, because each attempt shells out to
+  // PowerShell: without one, a machine where DPAPI cannot answer spawns a process
+  // every 2 seconds for as long as magpie runs.
   let storageKey
+  let storageKeyRetryAt = 0
+  const KEY_RETRY_MS = 60_000
 
   const gatewayKey = async () => {
-    if (storageKey !== undefined) return storageKey
+    if (storageKey) return storageKey
+    if (Date.now() < storageKeyRetryAt) return null
     storageKey = await safeStorageKeyFromDisk()
+    if (!storageKey) storageKeyRetryAt = Date.now() + KEY_RETRY_MS
     return storageKey
   }
 
@@ -79,19 +88,25 @@ function start(input) {
       // Disconnected: put back what was there before the first pick.
       if (!state) return
       const config = readJson(f.config)
-      if (!config.ok) return
-      const next = restore(config.value, state)
-      if (JSON.stringify(next) !== JSON.stringify(config.value)) {
-        if (!fs.existsSync(f.backup)) writeJson(f.backup, config.value)
-        writeJson(f.config, next)
+      // Unreadable but present (half-written, or not JSON right now) is not the
+      // same as gone: restoring into nothing and dropping the state would lose
+      // the only record of what to put back. Wait for a readable file instead.
+      if (!config.ok && !config.missing) return say("Deva 的 config.json 现在读不出来，等它能读了再还原。")
+      if (config.ok) {
+        const next = restore(config.value, state)
+        if (JSON.stringify(next) !== JSON.stringify(config.value)) {
+          if (!fs.existsSync(f.backup)) writeJson(f.backup, config.value)
+          writeJson(f.config, next)
+        }
       }
-      // secrets.json is read once by Deva and then saved whole from memory, so
-      // touching it while Deva runs would be undone by Deva's next save. Wait
-      // for the exit, and keep the state file until the key is really gone.
-      if (state.ownedSecret) {
-        if (await devaRunning()) return say("Deva 正在运行，等它退出后清理网关密钥。")
-        deleteProviderSecret(f.secrets, state.providerId)
-      }
+      // Deva rewrites config.json from memory while it runs, and reads
+      // secrets.json once, so neither the restore nor the removed key survives
+      // until it exits. The state stays on disk until then — it is the only
+      // thing that makes the next tick try again. Removing it first (as this
+      // did when no key of ours was stored) left magpie's provider in Deva for
+      // good the moment Deva saved over the restore.
+      if (await devaRunning()) return say("Deva 正在运行，等它退出后还原并清理网关密钥。")
+      if (state.ownedSecret) deleteProviderSecret(f.secrets, state.providerId)
       fs.rmSync(f.state, { force: true })
       return say("已恢复 Deva 原来的模型设置。重开 Deva 才看得到。")
     }
@@ -150,8 +165,21 @@ function start(input) {
     )
   }
 
+  // The tick is async — reading the safeStorage key shells out to PowerShell with
+  // a 15s timeout — so a plain setInterval would start a new one every 2s on top
+  // of a slow one. Two ticks in flight write the same temp file (tmp names carry
+  // the pid, not the call) and clobber each other. This runs the next only after
+  // the last finished, which loses no work: the file is compared every time, so a
+  // skipped beat reads the same thing it would have anyway.
+  let busy = false
   const loop = () => {
-    tick().catch((error) => log("error", `deva: ${error?.message ?? error}`))
+    if (busy) return
+    busy = true
+    tick()
+      .catch((error) => log("error", `deva: ${error?.message ?? error}`))
+      .finally(() => {
+        busy = false
+      })
   }
 
   loop()
