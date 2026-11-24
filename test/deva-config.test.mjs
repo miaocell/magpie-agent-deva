@@ -76,6 +76,44 @@ test("autoHostName only matches the host Deva would have written", () => {
   assert.equal(autoHostName("not a url", "127.0.0.1:3425"), false)
 })
 
+test("the gateway's context window is written onto the model, and a value the user set wins", () => {
+  const config = sample()
+  const models = [
+    { id: "group/fast", name: "fast", contextWindow: 400_000, maxOutput: 128_000 },
+    { id: "group/slow", name: "slow" },
+  ]
+  const first = syncSelection(config, { models, gatewayUrl: GATEWAY })
+  const list = findGatewayProvider(first.config, GATEWAY).models
+  assert.equal(list.find((m) => m.id === "group/fast").contextWindow, 400_000)
+  assert.equal(list.find((m) => m.id === "group/fast").maxOutput, 128_000)
+  // No number from the gateway: absent, so Deva keeps guessing as before.
+  assert.equal(list.find((m) => m.id === "group/slow").contextWindow, undefined)
+
+  // The user fills a different window in Deva's own model editor.
+  list.find((m) => m.id === "group/fast").contextWindow = 64_000
+  const second = syncSelection(first.config, { models, gatewayUrl: GATEWAY }, first.state)
+  assert.equal(findGatewayProvider(second.config, GATEWAY).models.find((m) => m.id === "group/fast").contextWindow, 64_000)
+})
+
+test("selectionFrom keeps limits when present and leaves them out when not", () => {
+  const file = {
+    models: [{ id: "a", name: "a", contextWindow: 400_000, maxOutput: 128_000 }, { id: "b", name: "b" }],
+    gateway: { url: GATEWAY, key: "k" },
+  }
+  const selection = selectionFrom(file)
+  assert.deepEqual(selection.models[0], { id: "a", name: "a", contextWindow: 400_000, maxOutput: 128_000 })
+  assert.deepEqual(selection.models[1], { id: "b", name: "b" })
+})
+
+test("a limit outside Deva's range is dropped rather than written", () => {
+  const selection = selectionFrom({
+    models: [{ id: "a", contextWindow: 999 }, { id: "b", maxOutput: 5_000_000 }],
+    gateway: { url: GATEWAY, key: "k" },
+  })
+  assert.deepEqual(selection.models[0], { id: "a", name: "a" })
+  assert.deepEqual(selection.models[1], { id: "b", name: "b" })
+})
+
 test("sameUrl ignores a trailing slash and case", () => {
   assert.equal(sameUrl("HTTP://127.0.0.1:3425/v1/", "http://127.0.0.1:3425/v1"), true)
   assert.equal(sameUrl("", ""), false)

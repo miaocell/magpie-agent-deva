@@ -50,6 +50,9 @@ function start(input) {
 
   log("info", "deva: adapter started")
 
+  const pickDefined = (object) =>
+    Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined && value !== null))
+
   // safeStorage key, re-read on a later tick when a read came back empty. Caching
   // a failure outright made a plugin that started before Deva's first run (no
   // Local State yet, so no key) never write the gateway key for that whole
@@ -68,6 +71,55 @@ function start(input) {
     return storageKey
   }
 
+  // Deva guesses a model's context window from its name and falls back to 128k
+  // when the name says nothing — "group/gpt-6.1-sol" says nothing, so a 400k
+  // model showed up as 128k. The gateway knows the real numbers, so ask it and
+  // write them onto the model entries. A failure is silent: without the numbers
+  // Deva guesses exactly as it did before.
+  const LIMITS_TTL_MS = 5 * 60_000
+  let limits = new Map()
+  let limitsAt = 0
+  let limitsFailed = false
+
+  const fetchLimits = async (selection) => {
+    if (Date.now() - limitsAt < LIMITS_TTL_MS) return
+    limitsAt = Date.now()
+    try {
+      const url = `${selection.gatewayUrl.replace(/\/+$/, "")}/models`
+      const response = await fetch(url, {
+        headers: { authorization: `Bearer ${selection.gatewayKey}`, "user-agent": "magpie-deva" },
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const body = await response.json()
+      const next = new Map()
+      for (const entry of Array.isArray(body?.data) ? body.data : []) {
+        const id = String(entry?.id ?? "")
+        if (id === "") continue
+        // Providers spell the same limit differently; take whichever is there.
+        next.set(id, {
+          contextWindow: entry?.context_length ?? entry?.context_window ?? entry?.max_input_tokens,
+          maxOutput: entry?.max_output_tokens,
+        })
+      }
+      limits = next
+      if (limitsFailed) log("info", "deva: 已取到网关的模型上下文长度")
+      limitsFailed = false
+    } catch (error) {
+      limitsFailed = true
+      say(`没取到网关的模型上下文长度，Deva 会按模型名猜：${error?.message ?? error}`)
+    }
+  }
+
+  const withLimits = async (selection) => {
+    if (!selection.gatewayUrl || !selection.gatewayKey) return selection.models
+    await fetchLimits(selection)
+    return selection.models.map((model) => {
+      const found = limits.get(model.id)
+      return found ? { ...model, ...pickDefined(found) } : model
+    })
+  }
+
   const tick = async () => {
     const f = files()
     if (!fs.existsSync(f.home)) return
@@ -75,6 +127,7 @@ function start(input) {
     const picked = readJson(f.selection)
     if (!picked.ok && !picked.missing) return
     const selection = picked.ok ? selectionFrom(picked.value) : null
+    if (selection) selection.models = await withLimits(selection)
 
     const stateFile = readJson(f.state)
     const state = stateFile.ok && stateFile.value && typeof stateFile.value === "object" ? stateFile.value : null

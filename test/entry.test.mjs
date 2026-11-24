@@ -55,6 +55,7 @@ test("every file only uses names it declares, imports or gets from a global", ()
       "parseFloat", "isNaN", "decodeURIComponent", "encodeURIComponent", "structuredClone",
       "URL", "URLSearchParams", "TextEncoder", "TextDecoder",
       "setTimeout", "setInterval", "clearInterval", "clearTimeout", "console", "require",
+      "fetch", "AbortSignal",
     ])
     const declaredFns = new Set(
       [...code.matchAll(/(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1])
