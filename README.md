@@ -10,7 +10,7 @@ Deva 本身是开源的桌面 agent harness：[sqfcyily/deva](https://github.com
 
 > 完整记录见 [CHANGELOG.md](CHANGELOG.md)，最新的在最上面。
 
-- **模型显示真实上下文长度**（`UUID`）。之前一律显示 128k，因为 Deva 按模型名猜；现在写入网关给的真实值，`group/gpt-6.1-sol` 显示 400k。
+- **模型显示真实上下文长度**（`c687a83`）。之前一律显示 128k，因为 Deva 按模型名猜；现在写入网关给的真实值，`group/gpt-6.1-sol` 显示 400k。
 - **不再抢走你在 Deva 里选的模型**（`3f254db`）。之前每 2 秒会把当前模型改成 magpie 列表里的第一个，在 Deva 里选别家的模型会被改回去。
 - **Deva 开着时断开，还原不会再丢**（`3f254db`）。之前会先把还原记录删掉，Deva 随即覆盖回去，供应商就永久留下了。
 
